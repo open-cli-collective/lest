@@ -233,7 +233,9 @@ steps:
       env: { TOKEN: "${{ secrets.token }}" }
       policy: manual
 "#;
-    std::fs::write(p.path("flows/cleans-up.lest.yaml"), flow).unwrap();
+    // Outside the project's flow roots, so only a path names it.
+    std::fs::create_dir(p.path("elsewhere")).unwrap();
+    std::fs::write(p.path("elsewhere/cleans-up.lest.yaml"), flow).unwrap();
     let values = ["dummy-cleanup-env-7c1f", "dummy-on-disk-93ab", "dummy-undeclared-5e20"];
     let lest = |args: &[&str]| {
         let o = p
@@ -246,7 +248,7 @@ steps:
         assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
         format!("{}{}", stdout(&o), stderr(&o))
     };
-    lest(&["run", "cleans-up"]);
+    lest(&["run", "elsewhere/cleans-up.lest.yaml"]);
     let mut seen = lest(&["cleanup", "--flow", "cleans-up", "--force"]);
     lest(&["runs", "get", "--flow", "cleans-up", "-o", "report.json"]);
     let report = std::fs::read_to_string(p.path("report.json")).unwrap();
@@ -259,6 +261,12 @@ steps:
     for v in values {
         assert!(!seen.contains(v), "{v} in: {seen}");
     }
+
+    lest(&["run", "elsewhere/cleans-up.lest.yaml", "-o", "second.json"]);
+    let second: serde_json::Value = serde_json::from_slice(&std::fs::read(p.path("second.json")).unwrap()).unwrap();
+    std::fs::remove_file(p.path("elsewhere/cleans-up.lest.yaml")).unwrap();
+    let printed = lest(&["cleanup", second["runId"].as_str().unwrap(), "--force"]);
+    assert!(printed.contains("may hold secrets that are not redacted"), "{printed}");
 }
 
 #[cfg(unix)]

@@ -777,18 +777,27 @@ async fn cmd_cleanup(ctx: &Ctx, a: CleanupArgs, style: Style) -> Result<u8> {
     let needed: Vec<String> = needed.into_iter().collect();
     let mut secrets = resolver.resolve_all(&needed).map_err(|e| fail(exit::ERRORED, e))?;
     // A cleanup can print a secret its env does not name, such as one a step
-    // wrote to a file, so redact every secret the run did.
-    let catalog = Catalog::load(&project);
-    let of_flow = catalog.get(&report.flow_id).map(|f| runner::secret_names(f, &catalog)).unwrap_or_default();
-    for name in of_flow {
-        if secrets.contains_key(&name) {
+    // wrote to a file, so redact those of every flow file the run loaded.
+    let not_redacted = |why: &dyn std::fmt::Display| {
+        eprintln!("{} cleanup output may hold secrets that are not redacted: {why}", style.yellow("warning:"));
+    };
+    let mut flows = Catalog::default();
+    for path in report.flow_sha256.keys() {
+        flows.load_file(&project, &project.root.join(path));
+    }
+    for d in &flows.diagnostics {
+        not_redacted(d);
+    }
+    let declared: BTreeSet<&String> = flows.flows.iter().flat_map(|f| &f.flow.secrets).collect();
+    for name in declared {
+        if secrets.contains_key(name) {
             continue;
         }
-        match resolver.resolve(&name) {
+        match resolver.resolve(name) {
             Ok((value, _)) => {
-                secrets.insert(name, value);
+                secrets.insert(name.clone(), value);
             }
-            Err(e) => eprintln!("{} cannot redact a secret from the cleanup output: {e}", style.yellow("warning:")),
+            Err(e) => not_redacted(&e),
         }
     }
     let redactor = Redactor::new(&secrets);

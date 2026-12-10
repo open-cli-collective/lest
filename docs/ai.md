@@ -75,8 +75,9 @@ text into shell code.
 The UI's token is equivalent to running commands as you: anyone holding it
 can run the project's flows and, through Settings, set the command the AI
 provider runs. Lest's server listens on loopback only, requires the token on
-every API call, and accepts changes only from its own page. Do not share the
-address `lest ui` prints.
+every API call, and accepts changes only from its own page. Do not share an
+address with `?token=` in it, which `lest ui` prints with `--no-browser` or
+when it cannot open a browser.
 
 ## Without AI
 

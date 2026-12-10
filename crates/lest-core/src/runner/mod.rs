@@ -355,6 +355,15 @@ fn reachable<'a>(root: &'a LoadedFlow, catalog: &'a Catalog) -> Vec<&'a LoadedFl
     out
 }
 
+/// The names of the secrets a run of `root` resolves: its own and those of
+/// every flow it calls.
+pub fn secret_names(root: &LoadedFlow, catalog: &Catalog) -> Vec<String> {
+    let mut names: Vec<String> = reachable(root, catalog).iter().flat_map(|f| f.flow.secrets.iter().cloned()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The env pins of the named tools' profiles, from a flow's variables.
 /// `lenient` leaves out a pin that cannot be resolved instead of failing.
 fn pin_tools<'t>(
@@ -588,12 +597,8 @@ async fn run_flow(engine: &Engine, req: RunRequest, emitter: &Emitter, cancel: R
     };
     report.inputs = inputs.iter().map(|(k, v)| (k.clone(), expr::stringify(v))).collect();
 
-    // Secrets from every reachable flow and notify target, resolved once.
-    let mut secret_names: Vec<String> = flows.iter().flat_map(|f| f.flow.secrets.iter().cloned()).collect();
-    secret_names.sort();
-    secret_names.dedup();
     let resolver = Resolver::new(&engine.project, engine.keyring.as_ref());
-    let secrets = match resolver.resolve_all(&secret_names) {
+    let secrets = match resolver.resolve_all(&secret_names(lf, &engine.catalog)) {
         Ok(s) => s,
         Err(e) => return finish(engine, &emitter, fail(report, e), started),
     };

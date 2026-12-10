@@ -162,7 +162,8 @@ pub struct UiArgs {
     /// Port to listen on (default: any free port).
     #[arg(long, default_value_t = 0)]
     pub port: u16,
-    /// Print the address instead of opening a browser.
+    /// Print the address, with the token that opens the UI, instead of
+    /// opening a browser.
     #[arg(long, conflicts_with = "app")]
     pub no_browser: bool,
     /// Open in its own window (a Chromium-family browser's app mode) instead

@@ -1,6 +1,6 @@
 // Dev server: proxies /api to a running `lest ui` so the UI can be edited
-// with hot reload. LEST_UI_URL is the address `lest ui` printed; its token is
-// used when LEST_UI_TOKEN is not set.
+// with hot reload. LEST_UI_URL is the address `lest ui --no-browser` printed;
+// its token is used when LEST_UI_TOKEN is not set.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 

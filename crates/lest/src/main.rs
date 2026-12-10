@@ -13,9 +13,9 @@ use futures::StreamExt;
 use lest_core::catalog::{Catalog, Severity};
 use lest_core::paths::StateRoots;
 use lest_core::project::{PROJECT_FILE, Project};
-use lest_core::report::{CleanupStatus, RunReport, RunResult};
+use lest_core::report::{CleanupReport, CleanupStatus, RunReport, RunResult};
 use lest_core::runner::{self, Engine, RunCancel, RunRequest};
-use lest_core::secrets::{Keyring, Resolver, SystemKeyring};
+use lest_core::secrets::{Keyring, Redactor, Resolver, SystemKeyring, secret_env_names};
 use lest_core::store::Store;
 use lest_core::validate::validate_catalog;
 use tokio::sync::mpsc;
@@ -744,14 +744,13 @@ fn confirm(question: &str, force: bool) -> Result<bool> {
 async fn cmd_cleanup(ctx: &Ctx, a: CleanupArgs, style: Style) -> Result<u8> {
     let store = ctx.store();
     let mut report = find_run(&store, &a.run)?;
-    let left =
-        |c: &&mut lest_core::report::CleanupReport| matches!(c.status, CleanupStatus::NotRun | CleanupStatus::Failed);
-    let count = report.cleanups.iter_mut().filter(left).count();
+    let left = |c: &CleanupReport| matches!(c.status, CleanupStatus::NotRun | CleanupStatus::Failed);
+    let count = report.cleanups.iter().filter(|c| left(c)).count();
     if count == 0 {
         eprintln!("run {} has no cleanups left to run", report.run_id);
         return Ok(0);
     }
-    for c in report.cleanups.iter_mut().filter(left) {
+    for c in report.cleanups.iter().filter(|c| left(c)) {
         let env: Vec<String> = c.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         println!("{}: {} {}", c.step_id, env.join(" "), c.command);
     }
@@ -767,21 +766,48 @@ async fn cmd_cleanup(ctx: &Ctx, a: CleanupArgs, style: Style) -> Result<u8> {
     let kr = keyring();
     let resolver = Resolver::new(&project, kr.as_ref());
     let marker = regex_redacted();
-    let mut failed = 0;
-    for c in report.cleanups.iter_mut().filter(left) {
-        // The step's variables, then the cleanup's own env. Secret values
-        // were redacted in the report; resolve them again.
-        let mut vars = Vec::new();
-        for (k, v) in c.context.iter().chain(c.env.iter()) {
-            let mut value = v.clone();
-            for cap in marker.captures_iter(v) {
-                let secret = resolver.resolve(&cap[1]).map_err(|e| fail(exit::ERRORED, e))?.0;
-                value = value.replace(&cap[0], &secret);
-            }
-            vars.push((k.clone(), value));
+    // Secret values were redacted in the report; resolve them again.
+    let needed: BTreeSet<String> = report
+        .cleanups
+        .iter()
+        .filter(|c| left(c))
+        .flat_map(|c| c.context.values().chain(c.env.values()))
+        .flat_map(|v| marker.captures_iter(v).map(|cap| cap[1].to_string()))
+        .collect();
+    let needed: Vec<String> = needed.into_iter().collect();
+    let mut secrets = resolver.resolve_all(&needed).map_err(|e| fail(exit::ERRORED, e))?;
+    // A cleanup can print a secret its env does not name, such as one a step
+    // wrote to a file, so redact every secret the run did.
+    let catalog = Catalog::load(&project);
+    let of_flow = catalog.get(&report.flow_id).map(|f| runner::secret_names(f, &catalog)).unwrap_or_default();
+    for name in of_flow {
+        if secrets.contains_key(&name) {
+            continue;
         }
+        match resolver.resolve(&name) {
+            Ok((value, _)) => {
+                secrets.insert(name, value);
+            }
+            Err(e) => eprintln!("{} cannot redact a secret from the cleanup output: {e}", style.yellow("warning:")),
+        }
+    }
+    let redactor = Redactor::new(&secrets);
+    let env_remove = secret_env_names(&project.secrets_config());
+    let mut failed = 0;
+    for c in report.cleanups.iter_mut().filter(|c| left(c)) {
+        // The step's variables, then the cleanup's own env.
+        let vars: Vec<(String, String)> = c
+            .context
+            .iter()
+            .chain(c.env.iter())
+            .map(|(k, v)| (k.clone(), marker.replace_all(v, |cap: &regex::Captures| secrets[&cap[1]].clone()).into()))
+            .collect();
         let cwd = if Path::new(&c.cwd).is_dir() { PathBuf::from(&c.cwd) } else { fallback_dir.clone() };
-        let out = tokio::process::Command::new("sh")
+        let mut sh = tokio::process::Command::new("sh");
+        for k in &env_remove {
+            sh.env_remove(k);
+        }
+        let out = sh
             .arg("-e")
             .arg("-c")
             .arg(&c.command)
@@ -791,7 +817,8 @@ async fn cmd_cleanup(ctx: &Ctx, a: CleanupArgs, style: Style) -> Result<u8> {
             .output()
             .await?;
         c.exit_code = out.status.code();
-        c.output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        c.output = redactor.redact(&output);
         if out.status.success() {
             c.status = CleanupStatus::Passed;
             c.error = None;
@@ -1217,7 +1244,7 @@ async fn cmd_ui(ctx: &Ctx, a: UiArgs) -> Result<u8> {
     })
     .await?;
     let url = server.url();
-    eprintln!("lest ui: {url}");
+    eprintln!("lest ui: {}", if a.no_browser { url.clone() } else { server.address() });
     eprintln!("project: {}", ctx.project.root.display());
     if a.app && open_app_window(&url, &ctx.roots.data_dir.join("ui-window")) {
         eprintln!("opened in its own window");
@@ -1228,8 +1255,8 @@ async fn cmd_ui(ctx: &Ctx, a: UiArgs) -> Result<u8> {
             );
         }
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        if std::process::Command::new(opener).arg(&url).status().is_err() {
-            eprintln!("open the address above in a browser");
+        if !std::process::Command::new(opener).arg(&url).status().is_ok_and(|s| s.success()) {
+            eprintln!("could not open a browser; open this address in one: {url}");
         }
     }
     tokio::select! {

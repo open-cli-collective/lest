@@ -20,7 +20,8 @@ built UI, the server embeds a placeholder page that says how to build it.
 
 ## Develop with hot reload
 
-Start `lest ui` against a project, then point the Vite dev server at it:
+Start `lest ui` against a project with `--no-browser`, which prints its
+token, then point the Vite dev server at it:
 
 ```bash
 cd examples && lest ui --no-browser --port 4790
@@ -58,8 +59,9 @@ events in order. Replace machine-specific paths before committing.
 ## Screenshots
 
 `npm run screenshots` drives the real UI with Playwright and writes the PNGs
-in `docs/images/`. It needs `LEST_UI_URL` and a running `lest ui` on the
-examples project; see [docs/ui.md](../docs/ui.md#updating-the-screenshots).
+in `docs/images/`. It needs `LEST_UI_URL` and a running
+`lest ui --no-browser` on the examples project; see
+[docs/ui.md](../docs/ui.md#updating-the-screenshots).
 
 ## Layout
 

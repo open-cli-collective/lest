@@ -83,9 +83,14 @@ pub struct Server {
 }
 
 impl Server {
+    /// The UI's address, without the token.
+    pub fn address(&self) -> String {
+        format!("http://{}/", self.addr)
+    }
+
     /// The URL that opens the UI and hands it the token.
     pub fn url(&self) -> String {
-        format!("http://{}/?token={}", self.addr, self.token)
+        format!("{}?token={}", self.address(), self.token)
     }
 
     pub async fn serve(self) -> std::io::Result<()> {
@@ -185,7 +190,8 @@ async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
     if !(by_bearer || by_cookie) && (path.starts_with("/api/") || path == "/" || path.ends_with(".html")) {
         return (
             StatusCode::UNAUTHORIZED,
-            "Open Lest with the address `lest ui` printed (it carries this server's token).",
+            "This page needs the server's token. Run `lest ui` again to open it in your browser, \
+             or `lest ui --no-browser` to print an address that carries the token.",
         )
             .into_response();
     }

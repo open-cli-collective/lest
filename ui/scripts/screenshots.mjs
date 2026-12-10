@@ -1,5 +1,5 @@
 // Captures the docs screenshots from the real UI against a running
-// `lest ui` serving the examples project:
+// `lest ui --no-browser` serving the examples project:
 //
 //   cd examples && lest ui --no-browser --port 4790
 //   LEST_UI_URL='http://127.0.0.1:4790/?token=...' npm run screenshots
